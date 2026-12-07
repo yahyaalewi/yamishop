@@ -283,17 +283,37 @@ const addReview = async (req, res) => {
 };
 
 const PDFDocument = require('pdfkit');
+const { hasArabic, shapePdfText, getArabicFontPath } = require('../utils/pdfArabic');
+const { translateText } = require('../utils/translator');
 
 const generateInvoice = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id).populate('user', 'name phone email');
+    const order = await Order.findById(req.params.id)
+      .populate('user', 'name phone email')
+      .populate('orderItems.product', 'name nameFr nameAr');
     if (!order) return res.status(404).json({ message: 'Commande introuvable' });
 
     if (order.user._id.toString() !== req.user._id.toString() && req.user.role !== 'admin' && req.user.role !== 'store_admin') {
       return res.status(403).json({ message: 'Accès non autorisé à cette facture' });
     }
 
+    const invoiceLang = req.query.lang === 'ar' ? 'ar' : 'fr';
+    const fontPath = getArabicFontPath();
+
     const doc = new PDFDocument({ margin: 40, size: 'A4' });
+    if (fontPath) {
+      doc.registerFont('Arabic', fontPath);
+    }
+
+    const useFont = (text, boldFallback = false) => {
+      if (fontPath && (hasArabic(text) || invoiceLang === 'ar')) {
+        return 'Arabic';
+      }
+      return boldFallback ? 'Helvetica-Bold' : 'Helvetica';
+    };
+
+    const formatText = (text) => (fontPath ? shapePdfText(text) : String(text || ''));
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename=facture-${order._id.toString().substring(order._id.toString().length-6).toUpperCase()}.pdf`);
     doc.pipe(res);
@@ -303,41 +323,78 @@ const generateInvoice = async (req, res) => {
     doc.fontSize(10).font('Helvetica').text('Nouakchott, Mauritanie', 40, 65);
     doc.text('Contact: +222 34165525 | support@yamishop.store', 40, 78);
 
-    doc.fontSize(20).font('Helvetica-Bold').text('FACTURE', doc.page.width - 200, 35, { align: 'right', width: 160 });
+    const invoiceTitle = invoiceLang === 'ar' ? formatText('فاتورة') : 'FACTURE';
+    doc.fontSize(20).font(useFont(invoiceTitle, true)).text(invoiceTitle, doc.page.width - 200, 35, { align: 'right', width: 160 });
     doc.fontSize(10).font('Helvetica').text(`N°: #${order._id.toString().substring(order._id.toString().length-6).toUpperCase()}`, doc.page.width - 200, 65, { align: 'right', width: 160 });
     doc.text(`Date: ${new Date(order.createdAt).toLocaleDateString('fr-FR')}`, doc.page.width - 200, 78, { align: 'right', width: 160 });
 
     doc.moveDown(4);
-    doc.fillColor('#1E293B').fontSize(12).font('Helvetica-Bold').text('FACTURÉ À :', 40, 125);
-    doc.font('Helvetica').fontSize(10).fillColor('#334155');
-    doc.text(`Nom : ${order.shippingAddress.name || order.user.name}`, 40, 142);
-    doc.text(`Téléphone : ${order.shippingAddress.phone || order.user.phone}`, 40, 156);
-    doc.text(`Adresse : ${order.shippingAddress.street}, ${order.shippingAddress.district || ''}`, 40, 170);
-    doc.text(`Ville : ${order.shippingAddress.city || 'Nouakchott'}, Mauritanie`, 40, 184);
+    const billedToLabel = invoiceLang === 'ar' ? formatText('فاتورة إلى :') : 'FACTURÉ À :';
+    doc.fillColor('#1E293B').fontSize(12).font(useFont(billedToLabel, true)).text(billedToLabel, 40, 125);
+
+    const customerName = order.shippingAddress.name || order.user.name || '';
+    const customerPhone = order.shippingAddress.phone || order.user.phone || '';
+    const customerAddress = `${order.shippingAddress.street || ''}${order.shippingAddress.district ? ', ' + order.shippingAddress.district : ''}`;
+    const customerCity = `${order.shippingAddress.city || 'Nouakchott'}, Mauritanie`;
+
+    const nameLine = invoiceLang === 'ar' ? formatText(`${customerName} : الاسم`) : `Nom : ${formatText(customerName)}`;
+    const phoneLine = invoiceLang === 'ar' ? formatText(`${customerPhone} : الهاتف`) : `Téléphone : ${formatText(customerPhone)}`;
+    const addrLine = invoiceLang === 'ar' ? formatText(`${customerAddress} : العنوان`) : `Adresse : ${formatText(customerAddress)}`;
+    const cityLine = invoiceLang === 'ar' ? formatText(`${customerCity} : المدينة`) : `Ville : ${formatText(customerCity)}`;
+
+    doc.fontSize(10).fillColor('#334155');
+    doc.font(useFont(nameLine)).text(nameLine, 40, 142);
+    doc.font(useFont(phoneLine)).text(phoneLine, 40, 156);
+    doc.font(useFont(addrLine)).text(addrLine, 40, 170);
+    doc.font(useFont(cityLine)).text(cityLine, 40, 184);
 
     const tableTop = 220;
     doc.rect(40, tableTop, doc.page.width - 80, 24).fill('#F1F5F9');
-    doc.fillColor('#475569').fontSize(9).font('Helvetica-Bold');
-    doc.text('ARTICLE', 50, tableTop + 7);
-    doc.text('P.U (MRU)', 320, tableTop + 7, { width: 60, align: 'right' });
-    doc.text('QTÉ', 390, tableTop + 7, { width: 40, align: 'center' });
-    doc.text('TOTAL (MRU)', 440, tableTop + 7, { width: 75, align: 'right' });
+    doc.fillColor('#475569').fontSize(9);
+
+    const colArticle = invoiceLang === 'ar' ? formatText('المنتج') : 'ARTICLE';
+    const colPrice = invoiceLang === 'ar' ? formatText('السعر (MRU)') : 'P.U (MRU)';
+    const colQty = invoiceLang === 'ar' ? formatText('الكمية') : 'QTÉ';
+    const colTotal = invoiceLang === 'ar' ? formatText('المجموع (MRU)') : 'TOTAL (MRU)';
+
+    doc.font(useFont(colArticle, true)).text(colArticle, 50, tableTop + 7);
+    doc.font(useFont(colPrice, true)).text(colPrice, 320, tableTop + 7, { width: 60, align: 'right' });
+    doc.font(useFont(colQty, true)).text(colQty, 390, tableTop + 7, { width: 40, align: 'center' });
+    doc.font(useFont(colTotal, true)).text(colTotal, 440, tableTop + 7, { width: 75, align: 'right' });
+
+    // Resolve localized product names (use pre-translated DB fields or translate fallback)
+    const resolvedItems = await Promise.all(
+      order.orderItems.map(async (item) => {
+        let baseName = item.name;
+        const prod = item.product;
+        if (prod && typeof prod === 'object') {
+          if (invoiceLang === 'ar' && prod.nameAr) baseName = prod.nameAr;
+          else if (invoiceLang === 'fr' && prod.nameFr) baseName = prod.nameFr;
+        } else if (baseName) {
+          baseName = await translateText(baseName, invoiceLang);
+        }
+
+        let title = baseName || '';
+        if (item.color) title += ` (${item.color})`;
+        if (item.size) title += ` [${invoiceLang === 'ar' ? 'المقاس' : 'Taille'}: ${item.size}]`;
+
+        return { item, title };
+      })
+    );
 
     let currentY = tableTop + 30;
-    doc.font('Helvetica').fontSize(9).fillColor('#1E293B');
+    doc.fontSize(9).fillColor('#1E293B');
 
-    order.orderItems.forEach((item, index) => {
+    resolvedItems.forEach(({ item, title }, index) => {
       const itemTotal = item.price * (item.quantity || item.qty || 1);
       if (index % 2 === 1) {
         doc.rect(40, currentY - 4, doc.page.width - 80, 20).fill('#F8FAFC');
         doc.fillColor('#1E293B');
       }
-      let title = item.name;
-      if (item.color) title += ` (${item.color})`;
-      if (item.size) title += ` [Taille: ${item.size}]`;
 
-      doc.text(title, 50, currentY, { width: 260, ellipsis: true });
-      doc.text(item.price.toLocaleString(), 320, currentY, { width: 60, align: 'right' });
+      const renderedTitle = formatText(title);
+      doc.font(useFont(title)).text(renderedTitle, 50, currentY, { width: 260, ellipsis: true });
+      doc.font('Helvetica').text(item.price.toLocaleString(), 320, currentY, { width: 60, align: 'right' });
       doc.text((item.quantity || item.qty || 1).toString(), 390, currentY, { width: 40, align: 'center' });
       doc.text(itemTotal.toLocaleString(), 440, currentY, { width: 75, align: 'right' });
       currentY += 22;
@@ -351,24 +408,31 @@ const generateInvoice = async (req, res) => {
     const shipping = order.shippingPrice || 0;
     const total = order.totalPrice;
 
-    doc.font('Helvetica').fontSize(9).fillColor('#64748B');
-    doc.text('Sous-total :', 320, currentY, { width: 100, align: 'right' });
-    doc.fillColor('#1E293B').text(`${subtotal.toLocaleString()} MRU`, 430, currentY, { width: 85, align: 'right' });
+    const subLabel = invoiceLang === 'ar' ? formatText('المجموع الفرعي :') : 'Sous-total :';
+    const shipLabel = invoiceLang === 'ar' ? formatText('رسوم التوصيل :') : 'Frais de livraison :';
+    const totLabel = invoiceLang === 'ar' ? formatText('الإجمالي :') : 'TOTAL :';
+
+    doc.font(useFont(subLabel)).fontSize(9).fillColor('#64748B');
+    doc.text(subLabel, 320, currentY, { width: 100, align: 'right' });
+    doc.font('Helvetica').fillColor('#1E293B').text(`${subtotal.toLocaleString()} MRU`, 430, currentY, { width: 85, align: 'right' });
 
     currentY += 16;
-    doc.fillColor('#64748B').text('Frais de livraison :', 320, currentY, { width: 100, align: 'right' });
-    doc.fillColor('#1E293B').text(`${shipping.toLocaleString()} MRU`, 430, currentY, { width: 85, align: 'right' });
+    doc.font(useFont(shipLabel)).fillColor('#64748B').text(shipLabel, 320, currentY, { width: 100, align: 'right' });
+    doc.font('Helvetica').fillColor('#1E293B').text(`${shipping.toLocaleString()} MRU`, 430, currentY, { width: 85, align: 'right' });
 
     currentY += 20;
     doc.rect(320, currentY - 4, doc.page.width - 360, 28).fill('#E2725B');
-    doc.fillColor('#FFFFFF').fontSize(11).font('Helvetica-Bold');
-    doc.text('TOTAL :', 330, currentY + 4);
-    doc.text(`${total.toLocaleString()} MRU`, 430, currentY + 4, { width: 85, align: 'right' });
+    doc.fillColor('#FFFFFF').fontSize(11).font(useFont(totLabel, true));
+    doc.text(totLabel, 330, currentY + 4);
+    doc.font('Helvetica-Bold').text(`${total.toLocaleString()} MRU`, 430, currentY + 4, { width: 85, align: 'right' });
 
     const bottomY = doc.page.height - 70;
     doc.rect(40, bottomY, doc.page.width - 80, 1).fill('#E2E8F0');
-    doc.fillColor('#94A3B8').fontSize(8).font('Helvetica').text(
-      'YamiShop - Paiement à la livraison | Merci pour votre confiance !',
+    const footerText = invoiceLang === 'ar'
+      ? formatText('يامي شوب - الدفع عند الاستلام | شكراً لثقتكم!')
+      : 'YamiShop - Paiement à la livraison | Merci pour votre confiance !';
+    doc.fillColor('#94A3B8').fontSize(8).font(useFont(footerText)).text(
+      footerText,
       40, bottomY + 12, { align: 'center', width: doc.page.width - 80 }
     );
 
