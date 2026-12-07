@@ -9,11 +9,12 @@ const { buildBilingualPair, translateText } = require('./translator');
  */
 async function backfillExistingTranslations() {
   try {
-    // 1. Backfill Categories
+    // 1. Backfill Categories (missing OR nameFr still contains Arabic)
     const categories = await Category.find({
       $or: [
         { nameFr: { $exists: false } },
         { nameFr: '' },
+        { nameFr: { $regex: /[\u0600-\u06FF]/ } },
         { nameAr: { $exists: false } },
         { nameAr: '' },
       ],
@@ -22,7 +23,7 @@ async function backfillExistingTranslations() {
     if (categories.length > 0) {
       let updatedCats = 0;
       for (const cat of categories) {
-        const pair = await buildBilingualPair(cat.name, cat.nameFr, cat.nameAr);
+        const pair = await buildBilingualPair(cat.name);
         cat.nameFr = pair.fr;
         cat.nameAr = pair.ar;
         await cat.save();
@@ -31,11 +32,13 @@ async function backfillExistingTranslations() {
       console.log(`✅ Migration: Backfilled translations for ${updatedCats} categories`);
     }
 
-    // 2. Backfill Products
+    // 2. Backfill Products (missing OR nameFr/descriptionFr still contains Arabic)
     const products = await Product.find({
       $or: [
         { nameFr: { $exists: false } },
         { nameFr: '' },
+        { nameFr: { $regex: /[\u0600-\u06FF]/ } },
+        { descriptionFr: { $regex: /[\u0600-\u06FF]/ } },
         { nameAr: { $exists: false } },
         { nameAr: '' },
       ],
@@ -51,8 +54,8 @@ async function backfillExistingTranslations() {
           batch.map(async (prod) => {
             try {
               const [namePair, descPair] = await Promise.all([
-                buildBilingualPair(prod.name, prod.nameFr, prod.nameAr),
-                buildBilingualPair(prod.description, prod.descriptionFr, prod.descriptionAr),
+                buildBilingualPair(prod.name),
+                buildBilingualPair(prod.description),
               ]);
 
               prod.nameFr = namePair.fr;

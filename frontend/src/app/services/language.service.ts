@@ -502,16 +502,20 @@ export class LanguageService {
     this.cacheVersion.update(v => v + 1);
   }
 
-  /** Checks if the dominant script in the string is Arabic */
+  /** Checks if the string contains any Arabic characters */
   isArabic(text: string): boolean {
-    const arMatches = text.match(/[\u0600-\u06FF]/g) || [];
-    const latinMatches = text.match(/[A-Za-zÀ-ÿ]/g) || [];
-    return arMatches.length > latinMatches.length;
+    return /[\u0600-\u06FF]/.test(text);
+  }
+
+  /** Checks if the string needs translation for the given target locale */
+  private needsTranslation(text: string, targetLocale: Locale): boolean {
+    if (targetLocale === 'fr') return this.isArabic(text);
+    return /[A-Za-zÀ-ÿ]/.test(text) && !this.isArabic(text);
   }
 
   /**
    * Returns the localized field directly from DB (e.g. nameAr / nameFr) if available (0ms),
-   * otherwise falls back to autoTranslate for legacy records.
+   * otherwise falls back to autoTranslate for legacy or untranslated records.
    */
   localized(item: any, field: string, fallback: string = ''): string {
     if (!item) return fallback;
@@ -519,6 +523,10 @@ export class LanguageService {
     const suffix = locale === 'ar' ? 'Ar' : 'Fr';
     const pretranslated = item[`${field}${suffix}`];
     if (typeof pretranslated === 'string' && pretranslated.trim()) {
+      // If French is requested but DB still has Arabic inside nameFr/descriptionFr, translate it
+      if (locale === 'fr' && this.isArabic(pretranslated)) {
+        return this.autoTranslate(pretranslated, 'fr');
+      }
       return pretranslated.trim();
     }
     const base = item[field];
@@ -580,10 +588,8 @@ export class LanguageService {
     const targetLocale = locale || this.currentLocale();
     this.cacheVersion(); // reactive tracking for impure pipes
 
-    // Already in target script → return immediately
-    const hasArabic = this.isArabic(trimmed);
-    if (targetLocale === 'ar' && hasArabic) return trimmed;
-    if (targetLocale === 'fr' && !hasArabic) return trimmed;
+    // Already in target language → return immediately
+    if (!this.needsTranslation(trimmed, targetLocale)) return trimmed;
 
     // Static dictionary hit
     const dictResult = this.lookupDictionary(trimmed, targetLocale);
@@ -693,9 +699,7 @@ export class LanguageService {
       if (!t) continue;
       const trimmed = t.trim();
       if (!trimmed) continue;
-      const hasArabic = this.isArabic(trimmed);
-      if (target === 'ar' && hasArabic) continue;
-      if (target === 'fr' && !hasArabic) continue;
+      if (!this.needsTranslation(trimmed, target)) continue;
       if (this.lookupDictionary(trimmed, target)) continue;
       const key = `${target}:${trimmed}`;
       if (this.translationCache.has(key) || this.inFlightRequests.has(key)) continue;
@@ -719,10 +723,8 @@ export class LanguageService {
 
     const targetLocale = locale || this.currentLocale();
 
-    // Already in target script
-    const hasArabic = this.isArabic(trimmed);
-    if (targetLocale === 'ar' && hasArabic) return Promise.resolve(trimmed);
-    if (targetLocale === 'fr' && !hasArabic) return Promise.resolve(trimmed);
+    // Already in target language
+    if (!this.needsTranslation(trimmed, targetLocale)) return Promise.resolve(trimmed);
 
     // Dictionary hit
     const dictResult = this.lookupDictionary(trimmed, targetLocale);

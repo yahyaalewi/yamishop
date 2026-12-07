@@ -210,21 +210,21 @@ export class ProductDetailsComponent implements OnInit {
       if (currentProduct) {
         const suffix = locale === 'ar' ? 'Ar' : 'Fr';
         const preName = currentProduct[`name${suffix}`];
-        if (preName) {
+        if (preName && !(locale === 'fr' && this.lang.isArabic(preName))) {
           this.translatedName.set(preName);
         } else {
           this.lang.translateText(currentProduct.name, locale).then(res => this.translatedName.set(res));
         }
 
         const preDesc = currentProduct[`description${suffix}`];
-        if (preDesc) {
+        if (preDesc && !(locale === 'fr' && this.lang.isArabic(preDesc))) {
           this.translatedDescription.set(preDesc);
         } else if (currentProduct.description) {
           this.lang.translateText(currentProduct.description, locale).then(res => this.translatedDescription.set(res));
         }
 
         const preFeatures = currentProduct[`features${suffix}`];
-        if (Array.isArray(preFeatures) && preFeatures.length) {
+        if (Array.isArray(preFeatures) && preFeatures.length && !(locale === 'fr' && preFeatures.some((f: string) => this.lang.isArabic(f)))) {
           this.translatedFeatures.set(preFeatures);
         } else if (currentProduct.features?.length) {
           Promise.all(currentProduct.features.map((f: string) => this.lang.translateText(f, locale))).then(res => this.translatedFeatures.set(res));

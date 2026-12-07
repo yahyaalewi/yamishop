@@ -38,15 +38,29 @@ function setCache(key, value) {
   cache.set(key, value);
 }
 
+const hasArabicChars = (text) => /[\u0600-\u06FF]/.test(String(text || ''));
+const hasLatinChars = (text) => /[A-Za-zÀ-ÿ]/.test(String(text || ''));
+
 /**
  * Detects dominant script ('ar' or 'fr') by counting Arabic vs Latin letters.
- * Handles mixed strings (e.g. "iPhone 15 برو ماكس" or "Sérum فيتامين C") properly.
  */
 function detectLang(text) {
   if (!text || typeof text !== 'string') return 'fr';
   const arMatches = text.match(/[\u0600-\u06FF]/g) || [];
   const latinMatches = text.match(/[A-Za-zÀ-ÿ]/g) || [];
   return arMatches.length > latinMatches.length ? 'ar' : 'fr';
+}
+
+/**
+ * Returns true if the text needs translation to reach targetLang.
+ * - For 'fr': needs translation if it contains ANY Arabic character (even mixed with brand names like "عطر Dior").
+ * - For 'ar': needs translation if it contains Latin letters and isn't already predominantly Arabic (or mixed French+brand).
+ */
+function needsTranslation(text, targetLang) {
+  if (!text) return false;
+  if (targetLang === 'fr') return hasArabicChars(text);
+  if (targetLang === 'ar') return hasLatinChars(text) && !hasArabicChars(text);
+  return false;
 }
 
 function lookupDict(text, targetLang) {
@@ -73,7 +87,8 @@ async function fetchWithTimeout(url, timeoutMs = 4500) {
 }
 
 async function translateViaGoogle(text, src, tgt) {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${src}&tl=${tgt}&dt=t&q=${encodeURIComponent(text)}`;
+  const sl = src || 'auto';
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tgt}&dt=t&q=${encodeURIComponent(text)}`;
   const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`Google status ${res.status}`);
   const data = await res.json();
@@ -85,7 +100,8 @@ async function translateViaGoogle(text, src, tgt) {
 }
 
 async function translateViaMyMemory(text, src, tgt) {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${src}|${tgt}`;
+  const pairSrc = src === 'auto' ? (hasArabicChars(text) ? 'ar' : 'fr') : src;
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${pairSrc}|${tgt}`;
   const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`MyMemory status ${res.status}`);
   const data = await res.json();
@@ -103,12 +119,15 @@ async function translateText(text, targetLang) {
   const trimmed = text.trim();
   if (!trimmed) return '';
 
-  const srcLang = detectLang(trimmed);
-  if (srcLang === targetLang) return trimmed;
+  if (!needsTranslation(trimmed, targetLang)) {
+    return trimmed;
+  }
 
   const dictHit = lookupDict(trimmed, targetLang);
   if (dictHit) return dictHit;
 
+  const isMixed = hasArabicChars(trimmed) && hasLatinChars(trimmed);
+  const srcLang = isMixed ? 'auto' : (hasArabicChars(trimmed) ? 'ar' : 'fr');
   const cacheKey = `${srcLang}:${targetLang}:${trimmed}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
@@ -135,9 +154,12 @@ async function buildBilingualPair(primaryText, manualFr, manualAr) {
   const base = (primaryText || manualFr || manualAr || '').trim();
   if (!base) return { fr: '', ar: '' };
 
-  const detected = detectLang(base);
-  const frInput = (manualFr && manualFr.trim()) || (detected === 'fr' ? base : '');
-  const arInput = (manualAr && manualAr.trim()) || (detected === 'ar' ? base : '');
+  const frInput = (manualFr && manualFr.trim() && !hasArabicChars(manualFr))
+    ? manualFr.trim()
+    : (!hasArabicChars(base) ? base : '');
+  const arInput = (manualAr && manualAr.trim() && hasArabicChars(manualAr))
+    ? manualAr.trim()
+    : (hasArabicChars(base) && !hasLatinChars(base) ? base : '');
 
   const [fr, ar] = await Promise.all([
     frInput ? Promise.resolve(frInput) : translateText(base, 'fr'),
