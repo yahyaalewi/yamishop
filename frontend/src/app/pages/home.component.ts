@@ -277,7 +277,7 @@ const DEFAULT_CATEGORIES = [
                       {{ lang.translate('product.stock_left') }} {{ product.stock }}
                     </span>
                  </div>
-                 <a [routerLink]="['/product', product._id]" class="text-sm font-bold text-gray-900 hover:text-primary line-clamp-2 block mb-4 no-underline h-10">{{ product.name | autoTranslate }}</a>
+                 <a [routerLink]="['/product', product._id]" class="text-sm font-bold text-gray-900 hover:text-primary line-clamp-2 block mb-4 no-underline h-10">{{ lang.localized(product, 'name') }}</a>
                  <div class="flex items-center justify-between gap-2">
                    <span class="text-lg font-black text-primary whitespace-nowrap">{{product.price | number}} MRU</span>
                    <button (click)="addToCart($event, product)" 

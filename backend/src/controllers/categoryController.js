@@ -1,13 +1,14 @@
 const Category = require('../models/Category');
+const { buildBilingualPair } = require('../utils/translator');
 
 const DEFAULT_CATEGORIES = [
-  { name: 'Mode', image: '/images/categories/fashion.png' },
-  { name: 'Électronique', image: '/images/categories/electronics.png' },
-  { name: 'Maison', image: '/images/categories/home.png' },
-  { name: 'Beauté', image: '/images/categories/beauty.png' },
-  { name: 'Accessoires', image: '/images/categories/accessories.png' },
-  { name: 'Chaussures', image: '/images/categories/shoes.png' },
-  { name: 'Parfum', image: '/images/categories/perfume.png' },
+  { name: 'Mode', nameFr: 'Mode', nameAr: 'الموضة والملابس', image: '/images/categories/fashion.png' },
+  { name: 'Électronique', nameFr: 'Électronique', nameAr: 'إلكترونيات', image: '/images/categories/electronics.png' },
+  { name: 'Maison', nameFr: 'Maison', nameAr: 'الأجهزة المنزلية', image: '/images/categories/home.png' },
+  { name: 'Beauté', nameFr: 'Beauté', nameAr: 'مستحضرات التجميل', image: '/images/categories/beauty.png' },
+  { name: 'Accessoires', nameFr: 'Accessoires', nameAr: 'إكسسوارات', image: '/images/categories/accessories.png' },
+  { name: 'Chaussures', nameFr: 'Chaussures', nameAr: 'الأحذية', image: '/images/categories/shoes.png' },
+  { name: 'Parfum', nameFr: 'Parfum', nameAr: 'عطور', image: '/images/categories/perfume.png' },
 ];
 
 // Get all categories (seed defaults if empty)
@@ -27,7 +28,7 @@ exports.getCategories = async (req, res) => {
 // Create a category
 exports.createCategory = async (req, res) => {
   try {
-    const { name, image } = req.body;
+    const { name, nameFr, nameAr, image } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Le nom de la catégorie est requis.' });
     }
@@ -37,8 +38,12 @@ exports.createCategory = async (req, res) => {
       return res.status(400).json({ message: 'Cette catégorie existe déjà.' });
     }
 
+    const pair = await buildBilingualPair(name.trim(), nameFr, nameAr);
+
     const category = new Category({
       name: name.trim(),
+      nameFr: pair.fr,
+      nameAr: pair.ar,
       image: image || ''
     });
 
@@ -52,7 +57,7 @@ exports.createCategory = async (req, res) => {
 // Update a category
 exports.updateCategory = async (req, res) => {
   try {
-    const { name, image } = req.body;
+    const { name, nameFr, nameAr, image } = req.body;
     const category = await Category.findById(req.params.id);
     if (!category) {
       return res.status(404).json({ message: 'Catégorie non trouvée.' });
@@ -60,6 +65,11 @@ exports.updateCategory = async (req, res) => {
 
     if (name && name.trim()) {
       category.name = name.trim();
+    }
+    if (name || nameFr !== undefined || nameAr !== undefined) {
+      const pair = await buildBilingualPair(category.name, nameFr, nameAr);
+      category.nameFr = pair.fr;
+      category.nameAr = pair.ar;
     }
     if (image !== undefined) {
       category.image = image;

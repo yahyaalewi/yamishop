@@ -1,5 +1,31 @@
 const Product = require('../models/Product');
 const jwt = require('jsonwebtoken');
+const { buildBilingualPair, translateText } = require('../utils/translator');
+
+async function populateProductTranslations(data) {
+  const [namePair, descPair] = await Promise.all([
+    buildBilingualPair(data.name, data.nameFr, data.nameAr),
+    buildBilingualPair(data.description, data.descriptionFr, data.descriptionAr),
+  ]);
+
+  data.nameFr = namePair.fr;
+  data.nameAr = namePair.ar;
+  data.descriptionFr = descPair.fr;
+  data.descriptionAr = descPair.ar;
+
+  if (Array.isArray(data.features) && data.features.length > 0) {
+    const [featuresFr, featuresAr] = await Promise.all([
+      Array.isArray(data.featuresFr) && data.featuresFr.length === data.features.length
+        ? Promise.resolve(data.featuresFr)
+        : Promise.all(data.features.map((f) => translateText(f, 'fr'))),
+      Array.isArray(data.featuresAr) && data.featuresAr.length === data.features.length
+        ? Promise.resolve(data.featuresAr)
+        : Promise.all(data.features.map((f) => translateText(f, 'ar'))),
+    ]);
+    data.featuresFr = featuresFr;
+    data.featuresAr = featuresAr;
+  }
+}
 
 const getProducts = async (req, res) => {
   try {
@@ -54,6 +80,7 @@ const createProduct = async (req, res) => {
       }
       productData.isFeatured = false; // Only Super Admin can mark products as featured
     }
+    await populateProductTranslations(productData);
     const product = new Product(productData);
     const createdProduct = await product.save();
     res.status(201).json({ message: "Product created", data: createdProduct });
@@ -77,7 +104,39 @@ const updateProduct = async (req, res) => {
       delete req.body.isFeatured; // Only Super Admin can modify isFeatured
     }
 
-    Object.assign(product, req.body);
+    const updateData = { ...req.body };
+    if (updateData.name !== undefined || updateData.nameFr !== undefined || updateData.nameAr !== undefined) {
+      const namePair = await buildBilingualPair(
+        updateData.name ?? product.name,
+        updateData.nameFr,
+        updateData.nameAr
+      );
+      updateData.nameFr = namePair.fr;
+      updateData.nameAr = namePair.ar;
+    }
+    if (updateData.description !== undefined || updateData.descriptionFr !== undefined || updateData.descriptionAr !== undefined) {
+      const descPair = await buildBilingualPair(
+        updateData.description ?? product.description,
+        updateData.descriptionFr,
+        updateData.descriptionAr
+      );
+      updateData.descriptionFr = descPair.fr;
+      updateData.descriptionAr = descPair.ar;
+    }
+    if (Array.isArray(updateData.features)) {
+      const [featuresFr, featuresAr] = await Promise.all([
+        Array.isArray(updateData.featuresFr) && updateData.featuresFr.length === updateData.features.length
+          ? Promise.resolve(updateData.featuresFr)
+          : Promise.all(updateData.features.map((f) => translateText(f, 'fr'))),
+        Array.isArray(updateData.featuresAr) && updateData.featuresAr.length === updateData.features.length
+          ? Promise.resolve(updateData.featuresAr)
+          : Promise.all(updateData.features.map((f) => translateText(f, 'ar'))),
+      ]);
+      updateData.featuresFr = featuresFr;
+      updateData.featuresAr = featuresAr;
+    }
+
+    Object.assign(product, updateData);
     const updatedProduct = await product.save();
     res.status(200).json({ message: "Product updated", data: updatedProduct });
   } catch (error) {

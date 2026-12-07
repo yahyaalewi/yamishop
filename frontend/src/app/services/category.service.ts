@@ -5,6 +5,8 @@ import { Observable } from 'rxjs';
 export interface Category {
   _id?: string;
   name: string;
+  nameFr?: string;
+  nameAr?: string;
   image?: string;
 }
 

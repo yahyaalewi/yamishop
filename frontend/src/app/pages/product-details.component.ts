@@ -208,11 +208,25 @@ export class ProductDetailsComponent implements OnInit {
       const locale = this.lang.currentLocale();
       
       if (currentProduct) {
-        this.lang.translateText(currentProduct.name, locale).then(res => this.translatedName.set(res));
-        if (currentProduct.description) {
+        const suffix = locale === 'ar' ? 'Ar' : 'Fr';
+        const preName = currentProduct[`name${suffix}`];
+        if (preName) {
+          this.translatedName.set(preName);
+        } else {
+          this.lang.translateText(currentProduct.name, locale).then(res => this.translatedName.set(res));
+        }
+
+        const preDesc = currentProduct[`description${suffix}`];
+        if (preDesc) {
+          this.translatedDescription.set(preDesc);
+        } else if (currentProduct.description) {
           this.lang.translateText(currentProduct.description, locale).then(res => this.translatedDescription.set(res));
         }
-        if (currentProduct.features?.length) {
+
+        const preFeatures = currentProduct[`features${suffix}`];
+        if (Array.isArray(preFeatures) && preFeatures.length) {
+          this.translatedFeatures.set(preFeatures);
+        } else if (currentProduct.features?.length) {
           Promise.all(currentProduct.features.map((f: string) => this.lang.translateText(f, locale))).then(res => this.translatedFeatures.set(res));
         } else {
           this.translatedFeatures.set([]);

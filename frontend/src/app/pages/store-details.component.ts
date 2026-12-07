@@ -109,8 +109,8 @@ import { AutoTranslatePipe } from '../pipes/auto-translate.pipe';
                </div>
 
                <div class="p-5 cursor-pointer" [routerLink]="['/product', product._id]">
-                 <h3 class="font-bold text-gray-900 text-sm truncate mb-1 group-hover:text-primary transition-colors">{{ product.name | autoTranslate }}</h3>
-                 <p class="text-[10px] text-gray-400 font-black uppercase tracking-widest truncate mb-3">{{ product.category | autoTranslate }}</p>
+                 <h3 class="font-bold text-gray-900 text-sm truncate mb-1 group-hover:text-primary transition-colors">{{ lang.localized(product, 'name') }}</h3>
+                 <p class="text-[10px] text-gray-400 font-black uppercase tracking-widest truncate mb-3">{{ lang.translateCategory(product.category) }}</p>
                  <div class="flex items-center justify-between">
                    <div class="flex flex-col">
                      <span class="font-black text-primary text-base">{{ product.price | number }} <span class="text-[10px]">MRU</span></span>

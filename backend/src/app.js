@@ -106,6 +106,7 @@ const orderRoutes = require('./routes/orderRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const storeRoutes = require('./routes/storeRoutes');
+const translateRoutes = require('./routes/translateRoutes');
 
 // Routes
 app.use('/api/users', userRoutes);
@@ -114,6 +115,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/uploads', uploadRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/stores', storeRoutes);
+app.use('/api/translate', translateRoutes);
 
 app.get('/', (req, res) => {
   res.send('Yamishop API is running');

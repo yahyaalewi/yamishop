@@ -1,0 +1,167 @@
+/**
+ * Server-side translation utility for YamiShop (FR <-> AR).
+ * Uses:
+ *   1. Built-in e-commerce dictionary (0ms)
+ *   2. In-memory cache (0ms)
+ *   3. Google Translate GTX endpoint (fast & accurate)
+ *   4. MyMemory API as fallback
+ */
+
+const BUILTIN_DICT = {
+  'mode': { fr: 'Mode', ar: 'الموضة والملابس' },
+  'vêtements': { fr: 'Vêtements', ar: 'الملابس' },
+  'vetements': { fr: 'Vêtements', ar: 'الملابس' },
+  'électronique': { fr: 'Électronique', ar: 'إلكترونيات' },
+  'electronique': { fr: 'Électronique', ar: 'إلكترونيات' },
+  'maison': { fr: 'Maison', ar: 'الأجهزة المنزلية' },
+  'beauté': { fr: 'Beauté', ar: 'مستحضرات التجميل' },
+  'beaute': { fr: 'Beauté', ar: 'مستحضرات التجميل' },
+  'cosmétiques': { fr: 'Cosmétiques', ar: 'مستحضرات التجميل' },
+  'accessoires': { fr: 'Accessoires', ar: 'إكسسوارات' },
+  'chaussures': { fr: 'Chaussures', ar: 'الأحذية' },
+  'parfum': { fr: 'Parfum', ar: 'عطور' },
+  'parfums': { fr: 'Parfums', ar: 'العطور' },
+  'homme': { fr: 'Homme', ar: 'رجالي' },
+  'femme': { fr: 'Femme', ar: 'نسائي' },
+  'enfant': { fr: 'Enfant', ar: 'أطفال' },
+  'unisexe': { fr: 'Unisexe', ar: 'للجنسين' },
+};
+
+const cache = new Map();
+const MAX_CACHE_SIZE = 5000;
+
+function setCache(key, value) {
+  if (cache.size >= MAX_CACHE_SIZE) {
+    const firstKey = cache.keys().next().value;
+    cache.delete(firstKey);
+  }
+  cache.set(key, value);
+}
+
+/**
+ * Detects dominant script ('ar' or 'fr') by counting Arabic vs Latin letters.
+ * Handles mixed strings (e.g. "iPhone 15 برو ماكس" or "Sérum فيتامين C") properly.
+ */
+function detectLang(text) {
+  if (!text || typeof text !== 'string') return 'fr';
+  const arMatches = text.match(/[\u0600-\u06FF]/g) || [];
+  const latinMatches = text.match(/[A-Za-zÀ-ÿ]/g) || [];
+  return arMatches.length > latinMatches.length ? 'ar' : 'fr';
+}
+
+function lookupDict(text, targetLang) {
+  const clean = text.trim().toLowerCase();
+  if (BUILTIN_DICT[clean]) {
+    return BUILTIN_DICT[clean][targetLang];
+  }
+  for (const entry of Object.values(BUILTIN_DICT)) {
+    if (entry.ar.toLowerCase() === clean || entry.fr.toLowerCase() === clean) {
+      return entry[targetLang];
+    }
+  }
+  return null;
+}
+
+async function fetchWithTimeout(url, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function translateViaGoogle(text, src, tgt) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${src}&tl=${tgt}&dt=t&q=${encodeURIComponent(text)}`;
+  const res = await fetchWithTimeout(url);
+  if (!res.ok) throw new Error(`Google status ${res.status}`);
+  const data = await res.json();
+  if (Array.isArray(data) && Array.isArray(data[0])) {
+    const joined = data[0].map((chunk) => (Array.isArray(chunk) ? chunk[0] : '')).join('').trim();
+    if (joined) return joined;
+  }
+  throw new Error('Invalid Google response');
+}
+
+async function translateViaMyMemory(text, src, tgt) {
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${src}|${tgt}`;
+  const res = await fetchWithTimeout(url);
+  if (!res.ok) throw new Error(`MyMemory status ${res.status}`);
+  const data = await res.json();
+  const translated = data?.responseData?.translatedText;
+  if (translated && translated.trim()) return translated.trim();
+  throw new Error('Invalid MyMemory response');
+}
+
+/**
+ * Translates a single text to targetLang ('fr' | 'ar').
+ * Never throws: falls back to original text if all providers fail.
+ */
+async function translateText(text, targetLang) {
+  if (!text || typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+
+  const srcLang = detectLang(trimmed);
+  if (srcLang === targetLang) return trimmed;
+
+  const dictHit = lookupDict(trimmed, targetLang);
+  if (dictHit) return dictHit;
+
+  const cacheKey = `${srcLang}:${targetLang}:${trimmed}`;
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+  try {
+    const result = await translateViaGoogle(trimmed, srcLang, targetLang);
+    setCache(cacheKey, result);
+    return result;
+  } catch {
+    try {
+      const result = await translateViaMyMemory(trimmed, srcLang, targetLang);
+      setCache(cacheKey, result);
+      return result;
+    } catch {
+      return trimmed;
+    }
+  }
+}
+
+/**
+ * Given a primary text and optional manual overrides (fr, ar),
+ * returns { fr, ar } with both languages populated.
+ */
+async function buildBilingualPair(primaryText, manualFr, manualAr) {
+  const base = (primaryText || manualFr || manualAr || '').trim();
+  if (!base) return { fr: '', ar: '' };
+
+  const detected = detectLang(base);
+  const frInput = (manualFr && manualFr.trim()) || (detected === 'fr' ? base : '');
+  const arInput = (manualAr && manualAr.trim()) || (detected === 'ar' ? base : '');
+
+  const [fr, ar] = await Promise.all([
+    frInput ? Promise.resolve(frInput) : translateText(base, 'fr'),
+    arInput ? Promise.resolve(arInput) : translateText(base, 'ar'),
+  ]);
+
+  return { fr: fr || base, ar: ar || base };
+}
+
+/**
+ * Batch translates an array of texts to targetLang.
+ */
+async function translateBatch(texts, targetLang) {
+  if (!Array.isArray(texts) || !['fr', 'ar'].includes(targetLang)) return {};
+  const unique = [...new Set(texts.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()))].slice(0, 50);
+  const entries = await Promise.all(
+    unique.map(async (text) => [text, await translateText(text, targetLang)])
+  );
+  return Object.fromEntries(entries);
+}
+
+module.exports = {
+  detectLang,
+  translateText,
+  buildBilingualPair,
+  translateBatch,
+};

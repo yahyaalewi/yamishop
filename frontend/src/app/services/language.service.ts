@@ -119,17 +119,7 @@ const DICTIONARY: Record<string, { ar: string; fr: string }> = {
   'gratuite': { fr: 'Gratuite', ar: 'مجاني' }
 };
 
-@Injectable({
-  providedIn: 'root'
-})
-export class LanguageService {
-  currentLocale = signal<Locale>('ar');
-  cacheVersion = signal<number>(0);
-  
-  isRTL = computed(() => this.currentLocale() === 'ar');
-
-  private translations: Record<Locale, Record<string, string>> = {
-    fr: {
+const FR_TRANSLATIONS = {
       'nav.home': 'Accueil',
       'nav.shop': 'Boutique',
       'nav.cart': 'Panier',
@@ -284,7 +274,25 @@ export class LanguageService {
       'seo.home_title': 'YamiShop - Meilleure Boutique E-Commerce en Mauritanie',
       'seo.home_description': 'Découvrez YamiShop, la destination shopping n°1 en Mauritanie. Mode, électronique et bien plus avec paiement à la livraison.',
       'seo.home_keywords': 'boutique mauritanie, meilleur boutique en mauritanie, shopping nouakchott, achat en ligne mauritanie, chaussures mauritanie, parfum mauritanie, électronique mauritanie, mode mauritanie'
-    },
+    } as const;
+
+export type TranslationKey = keyof typeof FR_TRANSLATIONS;
+
+@Injectable({
+  providedIn: 'root'
+})
+export class LanguageService {
+  currentLocale = signal<Locale>('ar');
+  cacheVersion = signal<number>(0);
+  
+  isRTL = computed(() => this.currentLocale() === 'ar');
+
+  private apiBaseUrl = typeof window !== 'undefined' && window.location.hostname === 'localhost'
+    ? 'http://localhost:5000/api'
+    : 'https://yamishop-api.onrender.com/api';
+
+  private translations: { fr: Record<TranslationKey, string>; ar: Record<TranslationKey, string> } = {
+    fr: FR_TRANSLATIONS,
     ar: {
       'nav.home': 'الرئيسية',
       'nav.shop': 'المتجر',
@@ -493,17 +501,38 @@ export class LanguageService {
     this.cacheVersion.update(v => v + 1);
   }
 
-  /** Checks if the string contains Arabic characters */
+  /** Checks if the dominant script in the string is Arabic */
   isArabic(text: string): boolean {
-    return /[\u0600-\u06FF]/.test(text);
+    const arMatches = text.match(/[\u0600-\u06FF]/g) || [];
+    const latinMatches = text.match(/[A-Za-zÀ-ÿ]/g) || [];
+    return arMatches.length > latinMatches.length;
+  }
+
+  /**
+   * Returns the localized field directly from DB (e.g. nameAr / nameFr) if available (0ms),
+   * otherwise falls back to autoTranslate for legacy records.
+   */
+  localized(item: any, field: string, fallback: string = ''): string {
+    if (!item) return fallback;
+    const locale = this.currentLocale();
+    const suffix = locale === 'ar' ? 'Ar' : 'Fr';
+    const pretranslated = item[`${field}${suffix}`];
+    if (typeof pretranslated === 'string' && pretranslated.trim()) {
+      return pretranslated.trim();
+    }
+    const base = item[field];
+    if (typeof base === 'string' && base.trim()) {
+      return this.autoTranslate(base, locale);
+    }
+    return fallback;
   }
 
   /**
    * Translates an exact localization key (e.g. 'nav.home')
    */
-  translate(key: string, locale?: Locale): string {
+  translate(key: TranslationKey | (string & {}), locale?: Locale): string {
     const targetLocale = locale || this.currentLocale();
-    return this.translations[targetLocale]?.[key] || key;
+    return (this.translations[targetLocale] as Record<string, string>)?.[key] || key;
   }
 
   /**
@@ -588,57 +617,62 @@ export class LanguageService {
   }
 
   /**
-   * Flushes the pending batch queue — sends all texts in parallel via MyMemory API.
-   * MyMemory is globally accessible (no Google dependency).
+   * Flushes the pending batch queue in ONE single request to our backend /api/translate
+   * (server-side Google Translate + MyMemory fallback + server cache).
    */
   private async flushBatch() {
     if (this.batchQueue.length === 0) return;
 
-    // De-duplicate by key across the whole queue
-    const seen = new Map<string, { text: string; locale: Locale; key: string }>();
+    const byLocale: Record<Locale, Array<{ text: string; key: string }>> = { fr: [], ar: [] };
+    const seen = new Set<string>();
+
     for (const item of this.batchQueue) {
-      if (!seen.has(item.key)) seen.set(item.key, item);
+      if (!seen.has(item.key)) {
+        seen.add(item.key);
+        byLocale[item.locale].push({ text: item.text, key: item.key });
+      }
     }
     this.batchQueue = [];
 
-    const items = [...seen.values()];
-    if (items.length === 0) return;
-
-    // Translate all in parallel (MyMemory allows concurrent requests)
     let anySuccess = false;
 
-    await Promise.all(items.map(async ({ text, locale, key }) => {
+    for (const locale of ['ar', 'fr'] as Locale[]) {
+      const items = byLocale[locale];
+      if (items.length === 0) continue;
+
       try {
-        // Detect source language: if text has Arabic chars it's AR→FR, otherwise FR→AR
-        const srcLang = this.isArabic(text) ? 'ar' : 'fr';
-        const tgtLang = locale;
-        if (srcLang === tgtLang) {
-          // Nothing to translate
-          this.inFlightRequests.delete(key);
-          return;
-        }
-        const langPair = `${srcLang}|${tgtLang}`;
-        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${langPair}`;
-
-        // 5-second timeout per request
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 8000);
 
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(`${this.apiBaseUrl}/translate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ texts: items.map((i) => i.text), target: locale }),
+          signal: controller.signal,
+        });
         clearTimeout(timer);
 
-        const data = await res.json();
-        const translated: string = data?.responseData?.translatedText;
-
-        if (translated && translated !== text) {
-          this.translationCache.set(key, translated);
-          anySuccess = true;
+        if (res.ok) {
+          const data = await res.json();
+          const map: Record<string, string> = data?.translations || {};
+          for (const item of items) {
+            const translated = map[item.text];
+            if (translated && translated !== item.text) {
+              this.translationCache.set(item.key, translated);
+              anySuccess = true;
+            }
+            this.inFlightRequests.delete(item.key);
+          }
+          continue;
         }
       } catch {
-        // Silently ignore timeout / network errors
+        // Ignore network errors cleanly
       }
-      this.inFlightRequests.delete(key);
-    }));
+
+      for (const item of items) {
+        this.inFlightRequests.delete(item.key);
+      }
+    }
 
     if (anySuccess) {
       this.savePersistentCache();
