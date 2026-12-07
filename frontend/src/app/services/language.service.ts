@@ -662,18 +662,26 @@ export class LanguageService {
         if (res.ok) {
           const data = await res.json();
           const map: Record<string, string> = data?.translations || {};
+          const unresolved: Array<{ text: string; key: string }> = [];
           for (const item of items) {
             const translated = map[item.text];
-            if (translated && translated !== item.text) {
+            if (translated && translated !== item.text && !(locale === 'fr' && this.isArabic(translated))) {
               this.translationCache.set(item.key, translated);
               anySuccess = true;
+              this.inFlightRequests.delete(item.key);
+            } else {
+              unresolved.push(item);
             }
-            this.inFlightRequests.delete(item.key);
+          }
+          if (unresolved.length > 0) {
+            await this.fallbackBrowserMyMemory(unresolved, locale, () => { anySuccess = true; });
           }
           continue;
         }
       } catch {
-        // Ignore network errors cleanly
+        // Backend unreachable or timed out → fallback to browser-side MyMemory
+        await this.fallbackBrowserMyMemory(items, locale, () => { anySuccess = true; });
+        continue;
       }
 
       for (const item of items) {
@@ -685,6 +693,36 @@ export class LanguageService {
       this.savePersistentCache();
       this.cacheVersion.update(v => v + 1);
     }
+  }
+
+  private async fallbackBrowserMyMemory(
+    items: Array<{ text: string; key: string }>,
+    locale: Locale,
+    onSuccess: () => void
+  ) {
+    await Promise.all(
+      items.map(async (item) => {
+        try {
+          const srcLang = this.isArabic(item.text) ? 'ar' : 'fr';
+          const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(item.text)}&langpair=${srcLang}|${locale}`;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timer);
+          if (res.ok) {
+            const data = await res.json();
+            const translated: string = data?.responseData?.translatedText;
+            if (translated && translated !== item.text && !(locale === 'fr' && this.isArabic(translated))) {
+              this.translationCache.set(item.key, translated);
+              onSuccess();
+            }
+          }
+        } catch {
+          // Ignore network errors
+        }
+        this.inFlightRequests.delete(item.key);
+      })
+    );
   }
 
   /**

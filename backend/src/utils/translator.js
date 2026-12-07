@@ -7,6 +7,8 @@
  *   4. MyMemory API as fallback
  */
 
+const { translate: vitaletsTranslate } = require('@vitalets/google-translate-api');
+
 const BUILTIN_DICT = {
   'mode': { fr: 'Mode', ar: 'الموضة والملابس' },
   'vêtements': { fr: 'Vêtements', ar: 'الملابس' },
@@ -76,11 +78,17 @@ function lookupDict(text, targetLang) {
   return null;
 }
 
-async function fetchWithTimeout(url, timeoutMs = 4500) {
+async function fetchWithTimeout(url, timeoutMs = 4500, headers = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal });
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        ...headers,
+      },
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -99,12 +107,23 @@ async function translateViaGoogle(text, src, tgt) {
   throw new Error('Invalid Google response');
 }
 
+async function translateViaVitalets(text, tgt) {
+  const res = await vitaletsTranslate(text, { to: tgt });
+  if (res && res.text && res.text.trim()) {
+    return res.text.trim();
+  }
+  throw new Error('Invalid vitalets response');
+}
+
 async function translateViaMyMemory(text, src, tgt) {
   const pairSrc = src === 'auto' ? (hasArabicChars(text) ? 'ar' : 'fr') : src;
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${pairSrc}|${tgt}`;
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${pairSrc}|${tgt}&de=support@yamishop.store`;
   const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`MyMemory status ${res.status}`);
   const data = await res.json();
+  if (data?.responseStatus && Number(data.responseStatus) !== 200) {
+    throw new Error(`MyMemory ${data.responseStatus}: ${data.responseDetails || ''}`);
+  }
   const translated = data?.responseData?.translatedText;
   if (translated && translated.trim()) return translated.trim();
   throw new Error('Invalid MyMemory response');
@@ -131,24 +150,30 @@ async function translateText(text, targetLang) {
   const cacheKey = `${srcLang}:${targetLang}:${trimmed}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
-  try {
-    const result = await translateViaGoogle(trimmed, srcLang, targetLang);
-    setCache(cacheKey, result);
-    return result;
-  } catch {
+  const providers = [
+    () => translateViaGoogle(trimmed, srcLang, targetLang),
+    () => translateViaVitalets(trimmed, targetLang),
+    () => translateViaMyMemory(trimmed, srcLang, targetLang),
+  ];
+
+  for (const runProvider of providers) {
     try {
-      const result = await translateViaMyMemory(trimmed, srcLang, targetLang);
-      setCache(cacheKey, result);
-      return result;
+      const result = await runProvider();
+      if (result && result !== trimmed) {
+        setCache(cacheKey, result);
+        return result;
+      }
     } catch {
-      return trimmed;
+      // Try next provider
     }
   }
+
+  return trimmed;
 }
 
 /**
  * Given a primary text and optional manual overrides (fr, ar),
- * returns { fr, ar } with both languages populated.
+ * returns { fr, ar }. Never stores untranslated Arabic inside `fr`.
  */
 async function buildBilingualPair(primaryText, manualFr, manualAr) {
   const base = (primaryText || manualFr || manualAr || '').trim();
@@ -161,12 +186,15 @@ async function buildBilingualPair(primaryText, manualFr, manualAr) {
     ? manualAr.trim()
     : (hasArabicChars(base) && !hasLatinChars(base) ? base : '');
 
-  const [fr, ar] = await Promise.all([
+  const [frRaw, arRaw] = await Promise.all([
     frInput ? Promise.resolve(frInput) : translateText(base, 'fr'),
     arInput ? Promise.resolve(arInput) : translateText(base, 'ar'),
   ]);
 
-  return { fr: fr || base, ar: ar || base };
+  const fr = frRaw && !hasArabicChars(frRaw) ? frRaw : '';
+  const ar = arRaw || base;
+
+  return { fr, ar };
 }
 
 /**
