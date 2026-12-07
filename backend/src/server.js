@@ -2,6 +2,7 @@ require('dotenv').config();
 const app = require('./app');
 const connectDB = require('./config/db');
 const Product = require('./models/Product');
+const { backfillExistingTranslations } = require('./utils/migrateTranslations');
 
 const APP_PORT = process.env.APP_PORT || process.env.PORT || 5000;
 
@@ -22,6 +23,8 @@ connectDB().then(async () => {
   await runMigrations();
   app.listen(APP_PORT, () => {
     console.log(`Server running on port ${APP_PORT}`);
+    // Run translation backfill in background so server starts immediately
+    backfillExistingTranslations();
   });
 }).catch(err => {
   console.error("Failed to connect to DB", err);

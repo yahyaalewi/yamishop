@@ -468,7 +468,8 @@ export class LanguageService {
   private loadPersistentCache() {
     if (typeof localStorage === 'undefined') return;
     try {
-      const raw = localStorage.getItem('yamishop_translations_v2');
+      localStorage.removeItem('yamishop_translations_v2');
+      const raw = localStorage.getItem('yamishop_translations_v3');
       if (raw) {
         const parsed = JSON.parse(raw);
         Object.entries(parsed).forEach(([k, v]) => {
@@ -485,7 +486,7 @@ export class LanguageService {
     try {
       const obj: Record<string, string> = {};
       this.translationCache.forEach((v, k) => { obj[k] = v; });
-      localStorage.setItem('yamishop_translations_v2', JSON.stringify(obj));
+      localStorage.setItem('yamishop_translations_v3', JSON.stringify(obj));
     } catch (e) {}
   }
 
