@@ -235,8 +235,17 @@ const updateOrderStatus = async (req, res) => {
 
 const addReview = async (req, res) => {
   try {
-    const { rating } = req.body;
-    const { orderId, productId } = req.params;
+    const { rating, productId: bodyProductId } = req.body || {};
+    const orderId = req.params.orderId || req.params.id;
+    const productId = req.params.productId || bodyProductId;
+
+    const numRating = Number(rating);
+    if (!numRating || numRating < 1 || numRating > 5) {
+      return res.status(400).json({ message: 'La note doit être comprise entre 1 et 5' });
+    }
+    if (!orderId || !productId) {
+      return res.status(400).json({ message: 'Identifiant de commande ou de produit manquant' });
+    }
 
     const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ message: 'Commande introuvable' });
@@ -249,28 +258,33 @@ const addReview = async (req, res) => {
       return res.status(400).json({ message: 'La commande doit être confirmée pour laisser un avis' });
     }
 
-    const item = order.orderItems.find(i => (i.product ? i.product.toString() : i.id) === productId);
+    const targetId = String(productId);
+    const item = order.orderItems.find(i =>
+      (i.product && i.product.toString() === targetId) ||
+      (i._id && i._id.toString() === targetId)
+    );
     if (!item) return res.status(404).json({ message: 'Produit non trouvé dans cette commande' });
 
     if (item.rating) return res.status(400).json({ message: 'Vous avez déjà noté ce produit pour cette commande' });
 
-    item.rating = Number(rating);
+    item.rating = numRating;
     await order.save();
 
-    const product = await Product.findById(productId);
+    const actualProductId = item.product ? item.product.toString() : targetId;
+    const product = await Product.findById(actualProductId);
     if (product) {
-      const allOrdersWithProduct = await Order.find({ 'orderItems.product': productId, 'orderItems.rating': { $exists: true } });
+      const allOrdersWithProduct = await Order.find({ 'orderItems.product': actualProductId, 'orderItems.rating': { $exists: true } });
       let totalRating = 0;
       let count = 0;
       allOrdersWithProduct.forEach(o => {
         o.orderItems.forEach(i => {
-          if (i.product && i.product.toString() === productId && i.rating) {
+          if (i.product && i.product.toString() === actualProductId && i.rating) {
             totalRating += i.rating;
             count++;
           }
         });
       });
-      product.rating = count > 0 ? Number((totalRating / count).toFixed(1)) : Number(rating);
+      product.rating = count > 0 ? Number((totalRating / count).toFixed(1)) : numRating;
       product.numReviews = count;
       await product.save();
     }

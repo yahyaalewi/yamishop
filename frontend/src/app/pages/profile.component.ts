@@ -339,10 +339,12 @@ export class ProfileComponent implements OnInit {
 
   submitReview() {
     const ctx = this.currentReviewContext();
-    if (!ctx || !ctx.orderId || !ctx.item?.product) return;
+    const rawProd = ctx?.item?.product;
+    const productId = typeof rawProd === 'object' ? rawProd?._id : (rawProd || ctx?.item?._id);
+    if (!ctx || !ctx.orderId || !productId) return;
 
     this.submittingReview.set(true);
-    this.orderService.addReview(ctx.orderId, ctx.item.product, this.reviewData.rating).subscribe({
+    this.orderService.addReview(ctx.orderId, productId, this.reviewData.rating).subscribe({
       next: () => {
         this.submittingReview.set(false);
         this.closeReviewModal();
