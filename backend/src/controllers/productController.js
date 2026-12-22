@@ -79,6 +79,8 @@ const createProduct = async (req, res) => {
         productData.storeId = req.user.storeId;
       }
       productData.isFeatured = false; // Only Super Admin can mark products as featured
+      productData.rating = 0; // Store admins cannot set initial rating
+      productData.numReviews = 0;
     }
     await populateProductTranslations(productData);
     const product = new Product(productData);
@@ -102,6 +104,8 @@ const updateProduct = async (req, res) => {
         return res.status(403).json({ message: "Non autorisé à modifier ce produit" });
       }
       delete req.body.isFeatured; // Only Super Admin can modify isFeatured
+      delete req.body.rating; // Store admins cannot modify customer ratings
+      delete req.body.numReviews;
     }
 
     const updateData = { ...req.body };

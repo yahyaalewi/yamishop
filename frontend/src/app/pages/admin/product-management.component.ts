@@ -113,7 +113,7 @@ import { LanguageService } from '../../services/language.service';
               </div>
             </div>
 
-            <div>
+            <div *ngIf="authService.isAdmin()">
               <label class="block text-xs font-bold text-slate-700 mb-1">Étoiles (Note / 5)</label>
               <input type="number" step="0.1" min="0" max="5" name="rating" [(ngModel)]="formData.rating" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm font-medium" placeholder="Ex: 4.5">
             </div>
@@ -628,9 +628,8 @@ export class AdminProductsComponent implements OnInit {
       return;
     }
 
-    const productData = { 
+    const productData: any = { 
       ...this.formData,
-      rating: Number(this.formData.rating) || 0,
       imageUrl: this.formData.images[0], // Always sync imageUrl from gallery
       images: this.formData.images,
       gender: this.formGender(),
@@ -638,6 +637,11 @@ export class AdminProductsComponent implements OnInit {
       colors: this.formData.colorsText ? this.formData.colorsText.split(',').map((c: string) => c.trim()).filter((c: string) => c.length > 0) : [],
       sizes: this.formData.sizesText ? this.formData.sizesText.split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : []
     };
+    if (this.authService.isAdmin()) {
+      productData.rating = Number(this.formData.rating) || 0;
+    } else {
+      delete productData.rating;
+    }
 
     if (this.currentProduct) {
       this.productService.updateProduct(this.currentProduct._id, productData).subscribe({
