@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, map } from 'rxjs';
+import { Observable, from, map, switchMap } from 'rxjs';
 
 export interface Product {
   _id: string;
@@ -95,24 +95,92 @@ export class ProductService {
   }
 
   uploadImage(file: File): Observable<{ url: string }> {
-    const formData = new FormData();
-    formData.append('image', file);
-    
-    let token = localStorage.getItem('token');
-    if (!token) {
-      const storedUser = localStorage.getItem('yamishop_user');
-      if (storedUser) {
-        try {
-          const user = JSON.parse(storedUser);
-          token = user.token;
-        } catch (e) {}
-      }
+    return from(this.compressImageIfNeeded(file)).pipe(
+      switchMap((preparedFile) => {
+        const formData = new FormData();
+        formData.append('image', preparedFile);
+
+        let token = localStorage.getItem('token');
+        if (!token) {
+          const storedUser = localStorage.getItem('yamishop_user');
+          if (storedUser) {
+            try {
+              const user = JSON.parse(storedUser);
+              token = user.token;
+            } catch (e) {}
+          }
+        }
+
+        const headers = token ? { headers: { 'Authorization': `Bearer ${token}` } } : {};
+        const uploadUrl = window.location.hostname === 'localhost'
+          ? 'http://localhost:5000/api/uploads'
+          : 'https://yamishop-api.onrender.com/api/uploads';
+
+        return this.http.post<{ url: string }>(uploadUrl, formData, headers);
+      })
+    );
+  }
+
+  /**
+   * Compresses & resizes large images (> 1.2 MB or > 1400px) on the client
+   * so uploads are fast and never hit Cloudinary's 10MB limit.
+   * Falls back to the original file if decoding fails.
+   */
+  private compressImageIfNeeded(file: File): Promise<File> {
+    if (!file.type.startsWith('image/') || file.type === 'image/gif') {
+      return Promise.resolve(file);
     }
 
-    const headers = token ? { headers: { 'Authorization': `Bearer ${token}` } } : {};
-    const uploadUrl = window.location.hostname === 'localhost' 
-      ? 'http://localhost:5000/api/uploads' 
-      : 'https://yamishop-api.onrender.com/api/uploads';
-    return this.http.post<{ url: string }>(uploadUrl, formData, headers);
+    return new Promise((resolve) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        const MAX_DIM = 1400;
+        let { width, height } = img;
+
+        if (file.size <= 1.2 * 1024 * 1024 && width <= MAX_DIM && height <= MAX_DIM) {
+          resolve(file);
+          return;
+        }
+
+        if (width > MAX_DIM || height > MAX_DIM) {
+          const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo';
+            resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          0.85
+        );
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      };
+
+      img.src = objectUrl;
+    });
   }
 }

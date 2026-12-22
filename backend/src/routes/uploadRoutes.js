@@ -1,28 +1,37 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const { storage } = require('../config/cloudinary');
+const { storage, hasCloudinaryConfig } = require('../config/cloudinary');
 const { protect, adminOrStoreAdmin } = require('../middleware/auth');
 
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 } // 15 MB max
+});
 
 router.post('/', protect, adminOrStoreAdmin, (req, res) => {
-  console.log('Upload request received');
   upload.single('image')(req, res, (err) => {
     if (err) {
-      console.error('Cloudinary upload error:', err);
-      return res.status(400).json({ message: err.message });
+      console.error('Upload error:', err);
+      const message =
+        err.message ||
+        err?.error?.message ||
+        (typeof err === 'string' ? err : null) ||
+        'Erreur lors du téléchargement de l\'image';
+      return res.status(400).json({ message });
     }
-    
+
     if (!req.file) {
-      console.log('No file in request');
-      return res.status(400).json({ message: 'No file uploaded' });
+      return res.status(400).json({ message: 'Aucun fichier reçu' });
     }
-    
-    console.log('File uploaded to Cloudinary:', req.file.path);
+
+    const url = hasCloudinaryConfig
+      ? req.file.path
+      : `/uploads/${req.file.filename}`;
+
     res.json({
-      message: 'Image uploaded to Cloudinary successfully',
-      url: req.file.path // Cloudinary full HTTPS URL
+      message: 'Image uploaded successfully',
+      url
     });
   });
 });
